@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>五子棋遊戲 (Gomoku)</title>
+    <!-- 載入 Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 使用 Inter 字體並確保 canvas 居中 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a1a2e; /* 深夜藍背景 */
+            color: #e0e0e0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        #gameCanvas {
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.1);
+            touch-action: manipulation; /* 提高移動設備上的響應性 */
+            background-color: #f7f3e8; /* 棋盤背景色 */
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        /* 按鈕樣式 */
+        .game-button {
+            transition: all 0.2s;
+        }
+        .game-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0, 255, 255, 0.3);
+        }
+        .game-button:active {
+            transform: translateY(0);
+        }
+
+        /* 響應式佈局：確保在小屏幕上也能良好顯示 */
+        .game-container {
+            max-width: 600px; /* 限制最大寬度 */
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container bg-gray-800 p-6 rounded-xl shadow-2xl flex flex-col items-center">
+        <h1 class="text-3xl font-bold mb-4 text-cyan-400">經典五子棋</h1>
+
+        <!-- 遊戲狀態顯示區 -->
+        <div id="gameStatus" class="mb-4 text-xl font-medium h-8 flex items-center justify-center">
+            <!-- 狀態消息會在這裡顯示 -->
+        </div>
+        
+        <!-- 計時器顯示區 -->
+        <div class="flex justify-between w-full mb-4 text-sm font-mono text-gray-300">
+            <div id="totalTimeDisplay" class="p-2 bg-gray-700 rounded-lg shadow-inner">總計時間: 00:00</div>
+            <div id="moveTimeDisplay" class="p-2 bg-gray-700 rounded-lg shadow-inner">當前回合: 00:00</div>
+        </div>
+
+        <!-- 遊戲模式和難度選擇 -->
+        <div class="w-full mb-4 space-y-2">
+            <div class="flex items-center space-x-4">
+                <label for="gameModeSelect" class="text-white text-sm font-semibold w-24">對戰模式:</label>
+                <select id="gameModeSelect" class="bg-gray-700 p-1 rounded text-white text-sm flex-grow cursor-pointer">
+                    <option value="human">雙人對戰</option>
+                    <option value="ai">人機對戰 (電腦執白子)</option>
+                </select>
+            </div>
+            
+            <div id="aiDifficultySection" class="flex items-center space-x-4 hidden">
+                <label for="aiDifficultySelect" class="text-white text-sm font-semibold w-24">電腦難度:</label>
+                <select id="aiDifficultySelect" class="bg-gray-700 p-1 rounded text-white text-sm flex-grow cursor-pointer">
+                    <option value="weak">弱 (隨機)</option>
+                    <option value="medium">中 (基本防禦)</option>
+                    <option value="strong">強 (攻守兼備)</option>
+                </select>
+            </div>
+        </div>
+
+
+        <!-- 棋盤 Canvas 區 -->
+        <canvas id="gameCanvas" width="560" height="560" class="w-full h-auto max-w-full"></canvas>
+
+        <!-- 操作按鈕 -->
+        <div class="flex flex-col md:flex-row space-y-3 md:space-y-0 md:space-x-4 mt-6 w-full">
+            <button id="newGameButton" class="game-button w-full md:w-1/2 px-4 py-3 bg-gradient-to-r from-cyan-500 to-blue-500 text-white font-semibold rounded-lg shadow-lg">
+                重新開始
+            </button>
+            <button id="hintButton" class="game-button w-full md:w-1/2 px-4 py-3 bg-gradient-to-r from-yellow-500 to-orange-500 text-white font-semibold rounded-lg shadow-lg">
+                顯示聽牌提示
+            </button>
+        </div>
+
+        <!-- 遊戲規則提示 -->
+        <p class="mt-4 text-sm text-gray-400 text-center">
+            黑子先行，先達成五子連線（橫、豎、斜）者獲勝。
+        </p>
+    </div>
+
+    <script>
+        // --- HTML 元素引用 ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusDisplay = document.getElementById('gameStatus');
+        const newGameButton = document.getElementById('newGameButton');
+        const hintButton = document.getElementById('hintButton');
+        const totalTimeDisplay = document.getElementById('totalTimeDisplay');
+        const moveTimeDisplay = document.getElementById('moveTimeDisplay');
+        const gameModeSelect = document.getElementById('gameModeSelect');
+        const aiDifficultySelect = document.getElementById('aiDifficultySelect');
+        const aiDifficultySection = document.getElementById('aiDifficultySection');
+
+
+        // --- 遊戲參數 ---
+        const GRID_SIZE = 15; // 15x15 棋盤
+        const CANVAS_SIZE = 560; // Canvas 固定的像素大小
+        const LINE_SPACING = CANVAS_SIZE / (GRID_SIZE - 1); // 棋盤線間距
+        const PIECE_RADIUS = LINE_SPACING * 0.45; // 棋子半徑
+        const AI_PLAYER = 2; // 電腦固定執白子
+
+        // --- 遊戲狀態 ---
+        let board = [];
+        let currentPlayer = 1; // 1: Black (黑子), 2: White (白子)
+        let isGameOver = false;
+        let lastMove = null;
+        let isHintVisible = false; // 聽牌提示開關
+        let winningMoves = []; // 存儲下一手獲勝的落子點 {row, col}
+        
+        // --- AI/模式狀態 ---
+        let gameMode = 'human'; // 'human' or 'ai'
+        let aiDifficulty = 'medium'; // 'weak', 'medium', 'strong'
+        
+        // --- 音效相關 ---
+        let audioCtx;
+
+        // --- 計時器相關 ---
+        let gameStartTime = 0; // 遊戲開始的 Unix 時間戳 (ms)
+        let moveStartTime = 0; // 當前回合開始的 Unix 時間戳 (ms)
+        let totalTimerInterval = null;
+        let moveTimerInterval = null;
+        let player1TotalTime = 0; // 黑子總花費時間 (ms)
+        let player2TotalTime = 0; // 白子總花費時間 (ms)
+        
+        // --- 計時器函數 ---
+
+        /**
+         * 將毫秒轉換為 MM:SS 格式
+         * @param {number} ms - 毫秒
+         * @returns {string} - MM:SS 格式字符串
+         */
+        function formatTime(ms) {
+            const totalSeconds = Math.floor(ms / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+        }
+        
+        /**
+         * 更新所有時間顯示
+         */
+        function updateTimeDisplay() {
+            if (isGameOver) {
+                return;
+            }
+
+            // 1. 總計時間 (Total Game Time)
+            const elapsedTime = Date.now() - gameStartTime;
+            totalTimeDisplay.textContent = `總計時間: ${formatTime(elapsedTime)}`;
+            
+            // 2. 當前回合時間 (Current Move Time)
+            const moveTime = Date.now() - moveStartTime;
+            moveTimeDisplay.textContent = `當前回合: ${formatTime(moveTime)}`;
+        }
+
+        /**
+         * 重置並啟動所有計時器
+         */
+        function startAllTimers() {
+            // 清除舊計時器
+            if (totalTimerInterval) clearInterval(totalTimerInterval);
+            if (moveTimerInterval) clearInterval(moveTimerInterval);
+
+            // 總計時間
+            gameStartTime = Date.now();
+            totalTimerInterval = setInterval(() => {
+                updateTimeDisplay();
+            }, 1000); // 每秒更新一次總計時間
+
+            // 當前回合時間
+            moveStartTime = Date.now();
+            moveTimerInterval = setInterval(() => {
+                updateTimeDisplay();
+            }, 100); // 每 100ms 更新一次回合時間 (更流暢)
+        }
+        
+        /**
+         * 記錄當前回合時間，並為下一玩家重設計時器
+         */
+        function recordMoveTime() {
+            if (isGameOver) return;
+            
+            // 記錄時間
+            const elapsed = Date.now() - moveStartTime;
+            if (currentPlayer === 1) {
+                player1TotalTime += elapsed;
+            } else {
+                player2TotalTime += elapsed;
+            }
+
+            // 重設回合計時器
+            moveStartTime = Date.now();
+            updateTimeDisplay(); // 立即更新顯示
+        }
+        
+        /**
+         * 停止所有計時器並顯示最終用時
+         */
+        function stopAllTimers() {
+             if (totalTimerInterval) clearInterval(totalTimerInterval);
+             if (moveTimerInterval) clearInterval(moveTimerInterval);
+             
+             // 顯示最終總時間
+             const finalGameTime = Date.now() - gameStartTime;
+             totalTimeDisplay.textContent = `總計用時: ${formatTime(finalGameTime)}`;
+             
+             // 顯示個人總用時
+             const p1Time = formatTime(player1TotalTime);
+             const p2Time = formatTime(player2TotalTime);
+             moveTimeDisplay.textContent = `黑子: ${p1Time} | 白子: ${p2Time}`;
+        }
+
+        // --- 遊戲邏輯函數 ---
+        
+        /**
+         * 播放落子音效
+         * @param {number} player - 1: Black, 2: White
+         */
+        function playStoneSound(player) {
+            // 由於不能使用外部音頻文件，我們使用 Web Audio API 生成簡單的音調
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+
+            // 設置音調和衰減
+            if (player === 1) { // 黑子: 較低沉的音效
+                oscillator.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
+                gainNode.gain.setValueAtTime(0.3, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.15);
+            } else { // 白子: 較高亢的音效
+                oscillator.frequency.setValueAtTime(660, audioCtx.currentTime); // E5
+                gainNode.gain.setValueAtTime(0.4, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.18);
+            }
+            
+            oscillator.type = 'sine';
+            oscillator.connect(gainNode).connect(audioCtx.destination);
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 0.2); // 播放 200ms
+        }
+
+        /**
+         * 初始化或重置遊戲狀態
+         */
+        function initializeGame() {
+            // 讀取當前的模式和難度設定
+            gameMode = gameModeSelect.value;
+            aiDifficulty = aiDifficultySelect.value;
+
+            board = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0));
+            currentPlayer = 1; // 總是黑子先行
+            isGameOver = false;
+            lastMove = null;
+            winningMoves = [];
+            player1TotalTime = 0;
+            player2TotalTime = 0;
+            
+            // 重設提示按鈕文本
+            hintButton.textContent = '顯示聽牌提示';
+            isHintVisible = false;
+
+            updateStatus();
+            drawGame();
+            startAllTimers(); // 啟動所有計時器
+        }
+
+        /**
+         * 更新遊戲狀態文本顯示
+         */
+        function updateStatus(message = null) {
+            if (message) {
+                statusDisplay.textContent = message;
+                statusDisplay.className = `mb-4 text-xl font-bold h-8 flex items-center justify-center ${isGameOver ? 'text-red-400' : 'text-green-400'}`;
+                return;
+            }
+
+            if (isGameOver) {
+                return; // 遊戲結束時由 checkWin 設定狀態
+            }
+
+            const playerColor = currentPlayer === 1 ? '黑子 (玩家)' : (gameMode === 'ai' ? '白子 (電腦)' : '白子 (玩家)');
+            statusDisplay.textContent = `當前玩家: ${playerColor}`;
+            statusDisplay.className = `mb-4 text-xl font-medium h-8 flex items-center justify-center ${currentPlayer === 1 ? 'text-gray-200' : 'text-white'}`;
+        }
+
+        /**
+         * 繪製棋盤線
+         */
+        function drawBoard() {
+            ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+            ctx.fillStyle = '#f7f3e8'; // 棋盤背景
+            ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 1;
+
+            for (let i = 0; i < GRID_SIZE; i++) {
+                const coord = i * LINE_SPACING + LINE_SPACING / 2;
+
+                // 繪製橫線
+                ctx.beginPath();
+                ctx.moveTo(LINE_SPACING / 2, coord);
+                ctx.lineTo(CANVAS_SIZE - LINE_SPACING / 2, coord);
+                ctx.stroke();
+
+                // 繪製直線
+                ctx.beginPath();
+                ctx.moveTo(coord, LINE_SPACING / 2);
+                ctx.lineTo(coord, CANVAS_SIZE - LINE_SPACING / 2);
+                ctx.stroke();
+            }
+
+            // 繪製星位 (天元及四個角星)
+            const starCoords = [
+                [3, 3], [3, 11], [11, 3], [11, 11], [7, 7]
+            ];
+            ctx.fillStyle = '#000000';
+            const starRadius = PIECE_RADIUS * 0.15;
+            starCoords.forEach(([row, col]) => {
+                const x = col * LINE_SPACING + LINE_SPACING / 2;
+                const y = row * LINE_SPACING + LINE_SPACING / 2;
+                ctx.beginPath();
+                ctx.arc(x, y, starRadius, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        /**
+         * 繪製所有棋子和單個棋子 (drawPiece, drawPieces, drawHints 保持不變)
+         */
+        function drawPieces() {
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const player = board[r][c];
+                    if (player !== 0) {
+                        const x = c * LINE_SPACING + LINE_SPACING / 2;
+                        const y = r * LINE_SPACING + LINE_SPACING / 2;
+                        drawPiece(x, y, player);
+                    }
+                }
+            }
+        }
+        function drawPiece(x, y, player) {
+            ctx.beginPath();
+            ctx.arc(x, y, PIECE_RADIUS, 0, Math.PI * 2);
+
+            const isBlack = player === 1;
+            const gradient = ctx.createRadialGradient(
+                x - PIECE_RADIUS / 3, y - PIECE_RADIUS / 3, PIECE_RADIUS / 4,
+                x, y, PIECE_RADIUS
+            );
+
+            if (isBlack) {
+                // 黑子 - 模擬光澤
+                gradient.addColorStop(0, '#333333');
+                gradient.addColorStop(1, '#000000');
+                ctx.strokeStyle = '#555';
+            } else {
+                // 白子 - 模擬光澤
+                gradient.addColorStop(0, '#FFFFFF');
+                gradient.addColorStop(1, '#CCCCCC');
+                ctx.strokeStyle = '#888';
+            }
+
+            ctx.fillStyle = gradient;
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            // 繪製最新的落子標記 (紅點)
+            if (lastMove && lastMove.row === Math.round((y - LINE_SPACING / 2) / LINE_SPACING) && lastMove.col === Math.round((x - LINE_SPACING / 2) / LINE_SPACING)) {
+                ctx.beginPath();
+                ctx.arc(x, y, PIECE_RADIUS / 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff4d4d'; // 紅色標記
+                ctx.fill();
+            }
+        }
+        function drawHints() {
+            if (!isHintVisible || isGameOver || winningMoves.length === 0) return;
+
+            // 設定提示點樣式
+            ctx.fillStyle = 'rgba(255, 204, 0, 0.8)'; // 亮黃色半透明
+            
+            winningMoves.forEach(({ row, col }) => {
+                const x = col * LINE_SPACING + LINE_SPACING / 2;
+                const y = row * LINE_SPACING + LINE_SPACING / 2;
+                
+                // 繪製一個圍繞交點的小圓圈作為提示
+                ctx.beginPath();
+                ctx.arc(x, y, PIECE_RADIUS * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+        function drawGame() {
+            drawBoard();
+            drawPieces();
+            drawHints();
+        }
+
+        /**
+         * 檢查五子連線勝利條件
+         * @param {number} r - 棋子行
+         * @param {number} c - 棋子列
+         * @param {number} player - 玩家 (1 or 2)
+         * @param {Array<Array<number>>} currentBoard - 正在檢查的棋盤狀態
+         * @returns {boolean} - 是否獲勝
+         */
+        function checkWin(r, c, player, currentBoard) {
+            // 檢查四個方向: [dx, dy]
+            const directions = [
+                [1, 0], [0, 1], [1, 1], [1, -1]
+            ];
+
+            for (const [dx, dy] of directions) {
+                let count = 1;
+
+                // 檢查正方向
+                for (let i = 1; i < 5; i++) {
+                    const nr = r + i * dy;
+                    const nc = c + i * dx;
+                    if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && currentBoard[nr][nc] === player) {
+                        count++;
+                    } else {
+                        break;
+                    }
+                }
+
+                // 檢查反方向
+                for (let i = 1; i < 5; i++) {
+                    const nr = r - i * dy;
+                    const nc = c - i * dx;
+                    if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && currentBoard[nr][nc] === player) {
+                        count++;
+                    } else {
+                        break;
+                    }
+                }
+
+                if (count >= 5) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        
+        /**
+         * 檢查所有空位，找出當前玩家下一手可獲勝的點 (聽牌功能)
+         */
+        function findWinningMoves() {
+            if (isGameOver) return [];
+
+            const potentialWins = [];
+            const player = currentPlayer;
+            const availableMoves = getAvailableMoves();
+
+            for (const { row, col } of availableMoves) {
+                // 模擬落子
+                board[row][col] = player;
+                
+                // 檢查是否獲勝
+                if (checkWin(row, col, player, board)) {
+                    potentialWins.push({ row, col });
+                }
+
+                // 撤銷落子
+                board[row][col] = 0;
+            }
+
+            return potentialWins;
+        }
+
+        /**
+         * 獲取所有可用的空位
+         * @returns {Array<{row: number, col: number}>}
+         */
+        function getAvailableMoves() {
+            const moves = [];
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (board[r][c] === 0) {
+                        moves.push({ row: r, col: c });
+                    }
+                }
+            }
+            return moves;
+        }
+        
+        /**
+         * 執行一次落子操作，並檢查遊戲狀態
+         * @param {number} r - 行
+         * @param {number} c - 列
+         * @param {number} player - 玩家
+         * @returns {boolean} - 是否成功落子
+         */
+        function makeMove(r, c, player) {
+            if (board[r][c] !== 0) return false;
+            
+            // 1. 播放音效
+            playStoneSound(player);
+
+            // 2. 落子
+            board[r][c] = player;
+            lastMove = { row: r, col: c };
+
+            // 3. 檢查是否獲勝
+            if (checkWin(r, c, player, board)) {
+                isGameOver = true;
+                const winnerColor = player === 1 ? '黑子' : '白子';
+                
+                recordMoveTime(); // 記錄最後一步的時間
+                stopAllTimers(); // 停止所有計時器
+                
+                const p1Time = formatTime(player1TotalTime);
+                const p2Time = formatTime(player2TotalTime);
+                updateStatus(`恭喜！${winnerColor} 獲勝！ (黑子用時: ${p1Time} | 白子用時: ${p2Time})`);
+                
+            } else {
+                // 4. 記錄當前回合時間，並切換玩家
+                recordMoveTime(); // 記錄當前玩家的用時
+                currentPlayer = currentPlayer === 1 ? 2 : 1;
+                updateStatus();
+            }
+            
+            // 5. 更新聽牌提示
+            winningMoves = findWinningMoves();
+
+            // 6. 重新繪製遊戲
+            drawGame();
+            
+            return true;
+        }
+
+        /**
+         * 電腦 AI 的決策邏輯
+         */
+        function aiMove() {
+            if (isGameOver || currentPlayer !== AI_PLAYER) return;
+
+            const moves = getAvailableMoves();
+            if (moves.length === 0) {
+                 isGameOver = true;
+                 updateStatus('平局！棋盤已滿。');
+                 stopAllTimers();
+                 return;
+            }
+
+            let bestMove = null;
+            const humanPlayer = 1;
+            const aiPlayer = AI_PLAYER;
+
+            // --- AI 決策樹 (優先級從高到低) ---
+
+            // 1. 檢查 AI 是否能立即獲勝 (Priority 1: Offense)
+            for (const move of moves) {
+                board[move.row][move.col] = aiPlayer;
+                if (checkWin(move.row, move.col, aiPlayer, board)) {
+                    bestMove = move;
+                    board[move.row][move.col] = 0; // 撤銷模擬
+                    return makeMove(bestMove.row, bestMove.col, aiPlayer);
+                }
+                board[move.row][move.col] = 0;
+            }
+
+            // 2. 檢查人類玩家是否能立即獲勝，並進行阻擋 (Priority 2: Defense)
+            for (const move of moves) {
+                board[move.row][move.col] = humanPlayer;
+                if (checkWin(move.row, move.col, humanPlayer, board)) {
+                    bestMove = move;
+                    board[move.row][move.col] = 0; // 撤銷模擬
+                    // 中/強難度必須阻擋
+                    if (aiDifficulty !== 'weak') {
+                        return makeMove(bestMove.row, bestMove.col, aiPlayer);
+                    }
+                    // 弱難度有 50% 機率不阻擋
+                    if (aiDifficulty === 'weak' && Math.random() < 0.5) {
+                        // Pass through to next logic
+                    } else {
+                        return makeMove(bestMove.row, bestMove.col, aiPlayer);
+                    }
+                }
+                board[move.row][move.col] = 0;
+            }
+            
+            // 3. 尋找最佳攻擊或防守位置 (Strong 難度專用)
+            if (aiDifficulty === 'strong') {
+                // 簡化：如果沒有立即的勝負，尋找靠近棋局中心的點或已落子點附近的點
+                // 為了簡單和速度，我們優先選擇棋盤中心附近的空位
+                const center = Math.floor(GRID_SIZE / 2);
+                moves.sort((a, b) => {
+                    const distA = Math.abs(a.row - center) + Math.abs(a.col - center);
+                    const distB = Math.abs(b.row - center) + Math.abs(b.col - center);
+                    return distA - distB;
+                });
+                
+                // 選擇靠近中心的空位
+                bestMove = moves[0]; 
+            }
+
+            // 4. 中/弱難度：隨機或半隨機落子
+            if (!bestMove) {
+                if (aiDifficulty === 'weak') {
+                    // 弱：完全隨機
+                    bestMove = moves[Math.floor(Math.random() * moves.length)];
+                } else {
+                    // 中：選擇與現有棋子相鄰的空位，如果沒有則隨機
+                    const adjacentMoves = moves.filter(move => {
+                        for (let dr = -1; dr <= 1; dr++) {
+                            for (let dc = -1; dc <= 1; dc++) {
+                                if (dr === 0 && dc === 0) continue;
+                                const nr = move.row + dr;
+                                const nc = move.col + dc;
+                                if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE && board[nr][nc] !== 0) {
+                                    return true;
+                                }
+                            }
+                        }
+                        return false;
+                    });
+                    
+                    if (adjacentMoves.length > 0) {
+                        bestMove = adjacentMoves[Math.floor(Math.random() * adjacentMoves.length)];
+                    } else {
+                        // 如果棋盤是空的 (開局)，則落在中心
+                        bestMove = moves[Math.floor(Math.random() * moves.length)];
+                    }
+                }
+            }
+
+            // 執行最終選定的落子
+            if (bestMove) {
+                makeMove(bestMove.row, bestMove.col, aiPlayer);
+            }
+        }
+        
+        /**
+         * 處理落子流程：人類點擊
+         * @param {number} row - 行
+         * @param {number} col - 列
+         */
+        function handlePlayerMove(row, col) {
+            // 確保是人類玩家的回合
+            if (gameMode === 'ai' && currentPlayer === AI_PLAYER) {
+                updateStatus('請等待電腦思考...');
+                return;
+            }
+
+            if (makeMove(row, col, currentPlayer)) {
+                // 如果是人機模式，且當前玩家切換到了 AI (即落子成功)
+                if (gameMode === 'ai' && currentPlayer === AI_PLAYER) {
+                    // 給 AI 一點點思考時間，讓 UI 有機會更新
+                    setTimeout(aiMove, 300);
+                }
+            }
+        }
+        
+        /**
+         * 處理棋盤點擊事件 (現在只負責將點擊轉換為座標)
+         * @param {MouseEvent|TouchEvent} event
+         */
+        function handleCanvasClick(event) {
+            if (isGameOver) {
+                updateStatus('遊戲已結束，請點擊「重新開始」按鈕。');
+                return;
+            }
+
+            // 獲取 Canvas 在視窗中的位置
+            const rect = canvas.getBoundingClientRect();
+            // 計算點擊位置在 Canvas 內的相對坐標
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const clientX = event.clientX || event.touches[0].clientX;
+            const clientY = event.clientY || event.touches[0].clientY;
+            const x = (clientX - rect.left) * scaleX;
+            const y = (clientY - rect.top) * scaleY;
+
+            // 將像素坐標轉換為網格索引 (四捨五入到最近的線交點)
+            let col = Math.round((x - LINE_SPACING / 2) / LINE_SPACING);
+            let row = Math.round((y - LINE_SPACING / 2) / LINE_SPACING);
+
+            // 確保索引在邊界內
+            if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) {
+                return;
+            }
+
+            handlePlayerMove(row, col);
+        }
+
+        /**
+         * 處理聽牌提示按鈕點擊事件
+         */
+        function handleHintClick() {
+            isHintVisible = !isHintVisible;
+            if (isHintVisible) {
+                hintButton.textContent = '隱藏聽牌提示';
+                winningMoves = findWinningMoves(); // 確保打開時是最新狀態
+            } else {
+                hintButton.textContent = '顯示聽牌提示';
+            }
+            drawGame(); // 重新繪製以顯示或隱藏提示
+        }
+        
+        /**
+         * 處理模式選擇器變動
+         */
+        function handleModeChange() {
+            gameMode = gameModeSelect.value;
+            // 顯示/隱藏難度選擇器
+            if (gameMode === 'ai') {
+                aiDifficultySection.classList.remove('hidden');
+            } else {
+                aiDifficultySection.classList.add('hidden');
+            }
+            initializeGame(); // 重新開始遊戲以應用新模式
+        }
+        
+        /**
+         * 處理難度選擇器變動
+         */
+        function handleDifficultyChange() {
+            aiDifficulty = aiDifficultySelect.value;
+            initializeGame(); // 重新開始遊戲以應用新難度
+        }
+
+
+        // --- 事件監聽器 ---
+
+        // 模式與難度選擇
+        gameModeSelect.addEventListener('change', handleModeChange);
+        aiDifficultySelect.addEventListener('change', handleDifficultyChange);
+
+        // 點擊事件 (用於桌面和觸摸設備)
+        canvas.addEventListener('click', handleCanvasClick);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault(); // 防止滾動/縮放
+            handleCanvasClick(e);
+        }, { passive: false });
+
+        // 重新開始按鈕
+        newGameButton.addEventListener('click', initializeGame);
+
+        // 聽牌提示按鈕
+        hintButton.addEventListener('click', handleHintClick);
+
+
+        // --- 初始化 ---
+
+        // 確保 Canvas 在 DOM 加載後和腳本執行前設置了正確的大小
+        canvas.width = CANVAS_SIZE;
+        canvas.height = CANVAS_SIZE;
+
+        window.onload = function () {
+            // 初始化時檢查一次模式
+            handleModeChange();
+            // 初始化遊戲
+            initializeGame();
+        };
+
+    </script>
+</body>
+</html>
